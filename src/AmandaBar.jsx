@@ -10,7 +10,7 @@ import React, { useEffect, useRef, useState } from "react";
  * frame, which is stated plainly rather than pretending the model watched the film.
  *
  * The figures are still computed in the Worker and handed to the model. Nothing here invents a number,
- * and "Powered by Meta" is a statement of fact: the words are a Meta model's, the numbers are ours.
+ * and "Powered by Amanda" is a statement of fact: the words come from the approved model that answered, and the numbers are ours.
  */
 const NAVY = "#0a1f3c";
 const GOLD = "#c9a227";
@@ -261,7 +261,7 @@ export default function AmandaBar({ contextHint = "", country = "KE", lang = "en
           }}
         >
           <span style={{ fontWeight: 700 }}>Ask Amanda</span>
-          <span style={{ fontSize: 11, color: GOLD_LIGHT, borderLeft: `1px solid ${GOLD}`, paddingLeft: 10 }}>Powered by Meta</span>
+          <span style={{ fontSize: 11, color: GOLD_LIGHT, borderLeft: `1px solid ${GOLD}`, paddingLeft: 10 }}>Powered by Amanda</span>
         </button>
       )}
 
@@ -279,7 +279,7 @@ export default function AmandaBar({ contextHint = "", country = "KE", lang = "en
           <header style={{ background: NAVY, color: PAPER, padding: "12px 14px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
             <div>
               <div style={{ fontWeight: 700 }}>Ask Amanda</div>
-              <div style={{ fontSize: 11, color: GOLD_LIGHT }}>Powered by Meta · Altovex Global Logistics</div>
+              <div style={{ fontSize: 11, color: GOLD_LIGHT }}>Powered by Amanda · Altovex Global Logistics</div>
             </div>
             <button type="button" onClick={() => setOpen(false)} aria-label="Close Ask Amanda"
               style={{ background: "transparent", color: PAPER, border: `1px solid ${GOLD}`, borderRadius: 8, minWidth: 36, minHeight: 36, cursor: "pointer" }}>

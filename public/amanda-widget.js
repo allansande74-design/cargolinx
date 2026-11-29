@@ -38,7 +38,7 @@
   launcher.appendChild(el("span", { fontWeight: "700" }, "Ask Amanda"));
   launcher.appendChild(el("span", {
     fontSize: "11px", color: GOLD_LIGHT, borderLeft: "1px solid " + GOLD, paddingLeft: "10px"
-  }, "Powered by Meta"));
+  }, "Powered by Amanda"));
 
   var panel = el("section", {
     position: "fixed", right: "12px", bottom: "12px", zIndex: 2147483000,
@@ -56,7 +56,7 @@
   });
   var titles = el("div");
   titles.appendChild(el("div", { fontWeight: "700" }, "Ask Amanda"));
-  titles.appendChild(el("div", { fontSize: "11px", color: GOLD_LIGHT }, "Powered by Meta · Altovex Global Logistics"));
+  titles.appendChild(el("div", { fontSize: "11px", color: GOLD_LIGHT }, "Powered by Amanda · Altovex Global Logistics"));
   var closeBtn = el("button", {
     background: "transparent", color: "#fff", border: "1px solid " + GOLD,
     borderRadius: "8px", minWidth: "36px", minHeight: "36px", cursor: "pointer"
