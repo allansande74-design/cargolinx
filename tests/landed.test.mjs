@@ -21,6 +21,12 @@ test("statutory lines are computed on the right bases and sum to the total", () 
   assert.equal(lc.totals.total, 2_189_080.95);
   assert.equal(lc.totals.netCostExVat, 1_887_138.75);
   assert.equal(lc.totals.perUnit, 109_454.05);
+  // The unit cost a quote is built on excludes recoverable VAT. perUnitExVat is
+  // rounded by the engine, so compare against the engine's own rounding of the
+  // excl-VAT landed cost rather than the raw quotient (which is 94356.9375).
+  assert.ok(Math.abs(lc.totals.perUnitExVat - lc.totals.netCostExVat / 20) < 0.01);
+  assert.equal(lc.totals.perUnitExVat, 94_356.94);
+  assert.ok(lc.totals.perUnit > lc.totals.perUnitExVat, "cash unit cost includes VAT");
 });
 
 test("every line carries a base and a rate it can be defended with", () => {

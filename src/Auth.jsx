@@ -54,21 +54,21 @@ export default function Auth({ onEnter, onHome }) {
 
         <main className="auth-main">
           <div className="auth-card">
-            <h1>Sign in</h1>
-            <p className="sub">Accounts are not required for this build. Choose how you want to enter the desk.</p>
-
-            <label htmlFor="email">Work email</label>
-            <input className="input" id="email" type="email" placeholder="you@company.com" disabled />
-
-            <label htmlFor="password">Password</label>
-            <input className="input" id="password" type="password" placeholder="••••••••" disabled />
+            <h1>Sign in to the desk</h1>
+            <p className="sub">Everything before this page is public. The desk is the private side — quotes, client orders and the ledger — so it asks who you are before it opens.</p>
 
             <div className="auth-note">
-              <span aria-hidden="true">ⓘ</span>
-              <span>Credential sign-in is disabled in this demo build. No account exists to log in with, so you are not being asked for a password you would have to invent.</span>
+              <span aria-hidden="true">🔒</span>
+              <span>Private area. The page you came from stays open to anyone; this one does not.</span>
             </div>
 
-            <label>Enter as</label>
+            <div className="divider">demonstration session</div>
+            <p className="hint" style={{ marginTop: 0 }}>
+              Evaluating CargoLinx? Open a demo session with the full desk unlocked. It runs entirely in this browser,
+              holds no client data, and nothing leaves the device.
+            </p>
+
+            <label>Enter the demo as</label>
             <div style={{ display: "flex", gap: 8, marginBottom: 18 }}>
               {ROLES.map(([k, label, hint]) => (
                 <button
@@ -86,11 +86,22 @@ export default function Auth({ onEnter, onHome }) {
             </div>
 
             <button className="btn btn-gold btn-lg" onClick={enterDemo} disabled={busy}>
-              {busy ? "Opening the desk…" : "Continue without credentials"}
+              {busy ? "Opening the desk…" : "Open a demo session"}
             </button>
 
-            <div className="divider">or</div>
-            <button className="btn btn-line" onClick={onHome}>Back to the site</button>
+            <div className="divider">existing accounts</div>
+            <label htmlFor="email">Work email</label>
+            <input className="input" id="email" type="email" placeholder="you@company.com" disabled />
+
+            <label htmlFor="password">Password</label>
+            <input className="input" id="password" type="password" placeholder="••••••••" disabled />
+
+            <div className="auth-note">
+              <span aria-hidden="true">ⓘ</span>
+              <span>Credential sign-in is not enabled in this build. No account exists to log in with, so you are not being asked for a password you would have to invent.</span>
+            </div>
+
+            <button className="btn btn-line" onClick={onHome}>Back to the public site</button>
 
             <div className="auth-foot">
               Demo session · data stays in this browser · <a href="#/desk/new" onClick={(e) => { e.preventDefault(); enterDemo(); }}>skip straight in</a>

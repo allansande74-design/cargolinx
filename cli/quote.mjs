@@ -64,7 +64,8 @@ console.log("-".repeat(72));
 console.log(`${pad("Statutory total", 64)}${money(lc.totals.statutory).padStart(14)}`);
 console.log(`${pad("Landed cost incl. VAT", 64)}${money(lc.totals.total).padStart(14)}`);
 console.log(`${pad("Landed cost excl. recoverable VAT", 64)}${money(lc.totals.netCostExVat).padStart(14)}`);
-console.log(`${pad("Cost per unit excl. VAT", 64)}${money(lc.totals.perUnit).padStart(14)}`);
+console.log(`${pad("Cost per unit excl. VAT", 64)}${money(lc.totals.perUnitExVat).padStart(14)}`);
+console.log(`${pad("Cost per unit incl. VAT (cash)", 64)}${money(lc.totals.perUnit).padStart(14)}`);
 // The desk's pricing policy (target, floor, concession) is internal. It prints only when the
 // operator asks for it with --show-policy; the default output a developer or a screen-share
 // shows carries the price, not the policy.

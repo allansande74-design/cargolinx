@@ -11,6 +11,17 @@ const DEMO_POLICY = fileURLToPath(new URL("./src/policy-values.demo.mjs", import
 
 export default defineConfig({
   base: BASE,
+  // First visit is a 570 KB bundle over a Kenyan mobile connection. Pre-bundled React and
+  // a consistently minified, mangled build are the cheap wins; compression belongs at the
+  // edge, not here.
+  build: {
+    target: "es2020",
+    minify: "esbuild",
+    cssCodeSplit: true,
+    sourcemap: false,
+    reportCompressedSize: true,
+    chunkSizeWarningLimit: 700,
+  },
   resolve: {
     alias: [
       // The public demo ships sample policy settings. The operator's figures live in

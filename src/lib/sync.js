@@ -1,8 +1,10 @@
 /**
- * Sync layer. Two adapters behind one interface:
+ * Sync layer. Three adapters behind one interface:
+ *  - worker: the Altovex server the desk is served from (same-origin /api/sync). Default; the
+ *    worker holds the secret and relays to the host. Queued writes drain here in production.
+ *  - supabase: an external Supabase project, used only when a URL and key are configured.
  *  - loopback: a demo server kept inside IndexedDB, so the offline/reconnect story can be
  *    demonstrated and tested with no network and no credentials. It is labelled as such in the UI.
- *  - supabase: the real backend, used only when a URL and key are configured.
  */
 import { STORES, all, put, kvGet, kvSet } from "./db.js";
 import { collapseForPush, acknowledge, mergeList } from "./sync-core.mjs";
@@ -10,8 +12,8 @@ import { collapseForPush, acknowledge, mergeList } from "./sync-core.mjs";
 export async function getConfig() {
   return (
     (await kvGet("backend")) ?? {
-      mode: "loopback",
-      label: "Demo server (loopback, on this device)",
+      mode: "worker",
+      label: "Altovex server (this site)",
       url: "",
       key: "",
       table: "shipments",
@@ -48,6 +50,36 @@ const loopback = {
   },
 };
 
+/**
+ * Altovex server adapter. Same-origin by default (the desk is served by the same worker that
+ * exposes /api/sync); the worker holds LEAD_HOOK_SECRET and relays to the host, so no secret
+ * ever reaches this browser.
+ */
+const worker = (cfg) => {
+  const base = String(cfg.url || "").replace(/\/+$/, "");
+  return {
+    async push(record) {
+      const res = await fetch(`${base}/api/sync`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ records: [record] }),
+      });
+      if (!res.ok) throw new Error(`backend ${res.status}: ${(await res.text()).slice(0, 160)}`);
+      return { pushed: true };
+    },
+    async pull() {
+      const res = await fetch(`${base}/api/sync`, { headers: { accept: "application/json" } });
+      if (!res.ok) throw new Error(`backend ${res.status}: ${(await res.text()).slice(0, 160)}`);
+      const data = await res.json();
+      return Array.isArray(data?.records) ? data.records : [];
+    },
+    async healthy() {
+      const res = await fetch(`${base}/api/health`);
+      return res.ok;
+    },
+  };
+};
+
 const supabase = (cfg) => ({
   async push(record) {
     const res = await fetch(`${cfg.url}/rest/v1/${cfg.table}?on_conflict=id`, {
@@ -78,7 +110,8 @@ const supabase = (cfg) => ({
 
 export async function adapter() {
   const cfg = await getConfig();
-  return { cfg, impl: cfg.mode === "supabase" ? supabase(cfg) : loopback };
+  const impl = cfg.mode === "supabase" ? supabase(cfg) : cfg.mode === "worker" ? worker(cfg) : loopback;
+  return { cfg, impl };
 }
 
 const online = () => (typeof navigator === "undefined" ? true : navigator.onLine);

@@ -39,7 +39,7 @@ export default function ContactPage() {
             <p style={row}>
               <a style={link} href="tel:+254718554383">+254 718 554 383</a>
               {" · "}
-              <a style={link} href="tel:+254753005989">+254 753 005 989</a>
+              <a style={link} href="tel:+254181519679">+254 181 519 679</a>
             </p>
             <p style={row}>
               <a style={link} href="mailto:altovexgl@gmail.com">altovexgl@gmail.com</a>
@@ -82,7 +82,7 @@ export default function ContactPage() {
           <div style={card}>
             <p style={label}>DREAMTEAM CONSULTING</p>
             <p style={row}>
-              <a style={link} href="mailto:dreamteamconsult@gmx.com">dreamteamconsult@gmx.com</a>
+              <a style={link} href="mailto:allan@altovexgl.co.ke">dreamteamconsult@altovexgl.co.ke</a>
               {" · "}
               <a style={link} href="https://www.dreamteamconsultea.site" target="_blank" rel="noreferrer">www.dreamteamconsultea.site</a>
             </p>

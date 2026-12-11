@@ -64,6 +64,7 @@ async function judge(drafts) {
 
 export default function IntelView() {
   const [models, setModels] = useState([]);
+  const [modelsState, setModelsState] = useState("loading");
   const [lane, setLane] = useState("Nairobi - Kampala");
   const [running, setRunning] = useState(false);
   const [drafts, setDrafts] = useState([]);
@@ -75,9 +76,12 @@ export default function IntelView() {
   useEffect(() => {
     let live = true;
     fetch("/api/meta/models")
-      .then((r) => (r.headers.get("content-type") ?? "").includes("json") ? r.json() : { data: [] })
-      .then((body) => { if (live) setModels((body?.data ?? []).map((m) => m.id)); })
-      .catch(() => {});
+      .then(async (r) => {
+        if (!r.ok) throw new Error("models endpoint " + r.status);
+        return (r.headers.get("content-type") ?? "").includes("json") ? r.json() : { data: [] };
+      })
+      .then((body) => { if (live) { setModels((body?.data ?? []).map((m) => m.id)); setModelsState("ok"); } })
+      .catch(() => { if (live) setModelsState("unavailable"); });
     return () => { live = false; };
   }, []);
 
@@ -147,7 +151,11 @@ export default function IntelView() {
           </thead>
           <tbody>
             {roster.length === 0 && (
-              <tr><td colSpan={3} className="muted">The account list did not load; the desk still quotes.</td></tr>
+              <tr><td colSpan={3} className="muted">
+                {modelsState === "unavailable"
+                  ? "Models unavailable — the account list is locked to authorized callers; the desk still quotes."
+                  : "The account list did not load; the desk still quotes."}
+              </td></tr>
             )}
             {roster.map((m) => (
               <tr key={m.id}>

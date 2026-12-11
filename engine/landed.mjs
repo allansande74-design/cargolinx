@@ -85,6 +85,10 @@ export function landedCost(input, rates = KE_RATES) {
       services,
       total,
       perUnit: round(total / quantity),
+      // Cost per unit the desk actually stands behind: VAT is recoverable, so the
+      // unit cost a quote is built on must exclude it. perUnit (incl. VAT) is kept
+      // for cash-flow planning; the two must never be conflated in a label.
+      perUnitExVat: round((total - vat) / quantity),
       recoverableVat: vat,
       netCostExVat: round(total - vat),
     },

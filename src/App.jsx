@@ -192,7 +192,7 @@ function Desk({ onSignOut }) {
           </div>
           <div className="spacer" />
           <div className="badge-row">
-            <Badges online={online} queue={queue} backend={backend.mode === "supabase" ? "Supabase" : "Local demo server"} model={model} />
+            <Badges online={online} queue={queue} backend={backend.mode === "supabase" ? "Supabase" : backend.mode === "worker" ? "Altovex server" : "Local demo server"} model={model} />
           </div>
         </header>
 
@@ -324,13 +324,38 @@ function routeFromHash() {
 
 export default function App() {
   const [route, setRoute] = useState(routeFromHash);
-  const [entered, setEntered] = useState(!!(routeFromHash() === "desk"));
+  // Opening the desk is a decision that has to survive the hash change that follows it.
+  // A ref is set by the caller and read by the route effect, so the "no session" check
+  // cannot fire in the same commit as the click and bounce the visitor back to the form.
+  const enteredRef = useRef(false);
+  const [, forceRoute] = useState(0);
 
   useEffect(() => {
     const onHash = () => setRoute(routeFromHash());
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
+
+  // The desk is the private side. Being able to type its address is not the same as being
+  // admitted to it, so a cold visit to #/desk goes back through the front door. A session
+  // on the device, or an explicit click, opens it without a second question.
+  useEffect(() => {
+    if (route !== "desk" || enteredRef.current) return;
+    let live = true;
+    kvGet("session")
+      .then((s) => {
+        if (!live) return;
+        if (s) { enteredRef.current = true; forceRoute((n) => n + 1); }
+        else window.location.hash = "#/signin";
+      })
+      .catch(() => { if (live) window.location.hash = "#/signin"; });
+    return () => { live = false; };
+  }, [route]);
+
+  function admit() {
+    enteredRef.current = true;
+    forceRoute((n) => n + 1);
+  }
 
   useEffect(() => {
     document.title = route === "desk" ? "Altovex CargoLinx · Desk" : route === "signin" ? "Sign in · Altovex CargoLinx" : route === "hub" ? "Altovex CargoLinx · Dashboards" : route === "pack" ? "Pack and price · Altovex CargoLinx" : "Altovex CargoLinx · Offline freight desk";
@@ -342,8 +367,22 @@ export default function App() {
     else window.location.hash = hash;
   }
 
+  // The site is public and the desk is not. Landing "Open the desk" / "Sign in" both
+  // lead here, so this is the only place the distinction is stated. A visitor who is
+  // already carrying a session goes straight in; everyone else is told plainly, before
+  // the form, that this is the private side and how to see it without an account.
+  function enterDesk() {
+    if (enteredRef.current) {
+      go("#/desk/new");
+      return;
+    }
+    go("#/signin");
+  }
+
   async function signOut() {
     await kvSet("session", null);
+    enteredRef.current = false;
+    forceRoute((n) => n + 1);
     go("#/signin");
   }
 
@@ -362,8 +401,8 @@ export default function App() {
   if (route === "pack") return shell(<PackView />);
   if (route === "desk") return shell(<Desk onSignOut={signOut} />);
   if (route === "hub") return shell(<DashboardHub />);
-  if (route === "signin") return shell(<Auth onEnter={() => go("#/desk/new")} onHome={() => go("#/")} />);
-  return shell(<Landing onEnter={() => go("#/desk/new")} onSignIn={() => go("#/signin")} />);
+  if (route === "signin") return shell(<Auth onEnter={() => { admit(); go("#/desk/new"); }} onHome={() => go("#/")} />);
+  return shell(<Landing onEnter={enterDesk} onSignIn={() => go("#/signin")} />);
 }
 
 function NewShipment({ onCreated, model }) {
@@ -838,7 +877,7 @@ function QuoteView({ shipment, shipments, onPick, onChange, model, user }) {
         <div className="kpi" style={{ marginTop: 12 }}>
           <div><span>Landed cost excl. VAT</span><strong><Money value={lc.totals.netCostExVat} ccy={lc.currency} /></strong></div>
           <div><span>Statutory</span><strong><Money value={lc.totals.statutory} ccy={lc.currency} /></strong></div>
-          <div><span>Cost per unit</span><strong><Money value={lc.totals.perUnit} ccy={lc.currency} /></strong></div>
+          <div><span>Cost per unit excl. VAT</span><strong><Money value={lc.totals.perUnitExVat} ccy={lc.currency} /></strong></div>
           {can(user?.role, "pricing.policy.view") && (
             <>
               <div><span>Floor price ({POLICY.minMargin * 100}%)</span><strong><Money value={floor.floorPrice} ccy={lc.currency} /></strong></div>
@@ -2439,7 +2478,7 @@ function Settings({ backend, model, onChanged, queue, onSync, busy }) {
 
   async function saveBackend() {
     await setConfig(be);
-    setMsg(`Backend set to ${be.mode === "supabase" ? "Supabase" : "local demo server"}.`);
+    setMsg(`Backend set to ${be.mode === "supabase" ? "Supabase" : be.mode === "worker" ? "Altovex server (this site)" : "local demo server"}.`);
     onChanged();
   }
   async function saveModel() {
@@ -2475,6 +2514,7 @@ function Settings({ backend, model, onChanged, queue, onSync, busy }) {
           <label className="field">
             Backend
             <select value={be.mode} onChange={(e) => setBe({ ...be, mode: e.target.value })}>
+              <option value="worker">Altovex server (this site — queued writes sync to Altovex)</option>
               <option value="loopback">Local demo server (on this device)</option>
               <option value="supabase">Supabase</option>
             </select>

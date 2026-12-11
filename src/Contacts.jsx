@@ -40,7 +40,7 @@ export default function Contacts() {
               <a style={link} href="tel:+254718554383">+254 718 554 383</a>
             </p>
             <p style={row}>
-              <a style={link} href="mailto:dreamteamconsult@gmx.com">dreamteamconsult@gmx.com</a>
+              <a style={link} href="mailto:allan@altovexgl.co.ke">dreamteamconsult@altovexgl.co.ke</a>
             </p>
             <p style={row}>
               <a style={link} href="https://www.dreamteamconsultea.site" target="_blank" rel="noreferrer">www.dreamteamconsultea.site</a>

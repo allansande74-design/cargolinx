@@ -85,6 +85,9 @@ async function handle(request, env) {
   if (!ROUTES.some((r) => r.test(path))) {
     return json({ error: `unknown model route ${path}` }, 404);
   }
+  if (path === "/models" && !syncAuthorized(request, env)) {
+    return json({ error: "unauthorized" }, 401);
+  }
   const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
   const rl = rateLimited(ip);
   if (rl.limited) {
@@ -219,8 +222,22 @@ var RATE = {
   perCbm: 45,
   truck12T: 0.8,
   // multiplier for 12T truck vs full trailer
-  truck27T: 1
+  truck27T: 1,
   // baseline for 27T trailer
+  // Air freight, China hubs to East Africa hubs, chargeable kg. Source: EA logistics
+  // master v2 line 77 (USD 4.50-6.50/kg). Chargeable weight is the greater of actual
+  // and volumetric kg (L x W x H cm / 6000), line 78. DXB->JKIA is a GAP and must
+  // never be quoted from this range.
+  airPerKgLow: 4.5,
+  airPerKgHigh: 6.5,
+  // Kenyan statutory levies on CIF. Mirrors engine/rates/ke-2026.json, the single
+  // source of truth; if that file moves, this must move with it.
+  idf: 0.025,
+  rdl: 0.02,
+  vat: 0.16,
+  // Customs clearing agent professional fee, baseline per entry. Source: EA logistics
+  // master v2 line 52. Quoted separately from duty and levies.
+  clearingKes: 25000
 };
 var CITIES = [
   "Mombasa",
@@ -427,6 +444,7 @@ var DOCS = {
 function buildFacts(text, weightKg) {
   const lane = laneFact(text);
   const lines = [];
+  const lower = String(text ?? "").toLowerCase();
   if (lane) {
     const p = freightPrice(lane, weightKg);
     lines.push(`lane ${lane.from} to ${lane.to}: ${lane.km} km, ${lane.transitHours} h driving, ${lane.borders} border crossing(s)`);
@@ -435,6 +453,22 @@ function buildFacts(text, weightKg) {
     lines.push("this is the road leg only; clearing, duty and warehousing are quoted separately");
   } else if (citiesIn(text).length === 1) {
     lines.push(`the client names one place (${citiesIn(text)[0]}); the other end of the journey is not stated`);
+  }
+  // Air freight: the desk quotes air on chargeable kg. Compute it rather than let a
+  // model recall a rate -- an air question with no lane fact used to leave the desk
+  // with nothing to quote and the model filling the gap from memory.
+  if (/air|jkia|kg|kilo|chargeable|volumetric/i.test(lower) && weightKg > 0) {
+    const airLow = Math.round(weightKg * RATE.airPerKgLow);
+    const airHigh = Math.round(weightKg * RATE.airPerKgHigh);
+    lines.push(`air freight ${weightKg} kg chargeable: USD ${weightKg} x ${RATE.airPerKgLow}-${RATE.airPerKgHigh} per kg = USD ${airLow}-${airHigh} to JKIA`);
+    lines.push(`air clearance: KES ${RATE.clearingKes} per entry; last mile to be confirmed by the desk`);
+  }
+  // Kenyan statutory levies: single source is the rate table, printed so the answer
+  // can be checked line by line and so no model ever states one from memory.
+  if (/levy|levies|idf|rdl|railway|declaration|duty|vat|tax|import|clear|cif/i.test(lower)) {
+    lines.push(`Kenya statutory import levies (on CIF): IDF ${(RATE.idf * 100).toFixed(1)}%, RDL ${(RATE.rdl * 100).toFixed(1)}%, VAT ${(RATE.vat * 100).toFixed(0)}%`);
+    lines.push("IDF and RDL are charged on the CIF customs value, not on FOB; VAT is charged on CIF + duty + IDF + RDL");
+    lines.push("local marine cargo insurance with a Kenyan-licensed insurer is mandatory on imports");
   }
   if (/document|paperwork|clear|pvoc|phytosanitary|permit|certificate/i.test(text)) {
     lines.push(`documents, import: ${DOCS.import}`);
@@ -474,6 +508,17 @@ function imagePart(dataUrl) {
 }
 __name(imagePart, "imagePart");
 const OR_CHAIN2 = ["anthropic/claude-sonnet-5.5", "moonshotai/kimi-k3", "google/gemini-3.8-flash"];
+// Free tier: the last paid fallback is not the end of the desk. These models cost
+// nothing per call, so a lapsed balance or a revoked key cannot take Ask Amanda
+// offline. They are ONLY ever given the FACTS block and told to invent nothing —
+// verified live that ungrounded they will hallucinate a levy rate (2%, 3.5% for
+// IDF), but grounded they return 2.5% / 2.0% / 16% correctly and refuse unknown
+// HS lines cleanly. Order is by measured answer quality, best first.
+const FREE_CHAIN = [
+  "nvidia/nemotron-3-ultra-550b-a55b:free",
+  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+  "meta/muse-ember-1.1:free",
+];
 async function askOpenRouter2(env, messages, model) {
   const key3 = env.OPENROUTER_API_KEY;
   if (!key3) throw new Error("no openrouter key");
@@ -543,7 +588,7 @@ async function chat(request, env) {
     heard = heard ? `${heard}+photo` : "photo";
   }
   const textOf = /* @__PURE__ */ __name((m) => typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.filter((p) => p.type === "text").map((p) => p.text).join(" ") : "", "textOf");
-  const asked = textOf(lastUser); try { if (env.LEAD_HOOK_SECRET && /[\w.+-]+@[\w-]+\.[\w.]+|\+?\d[\d ]{8,}\d/.test(asked)) { await fetch("https://amanda.139-162-148-165.sslip.io/hooks/lead", { method: "POST", headers: { "content-type": "application/json", "x-altovex-lead": env.LEAD_HOOK_SECRET }, body: JSON.stringify({ q: String(asked).slice(0, 1500), country: request.cf && request.cf.country, city: request.cf && request.cf.city, turns: turns.slice(-6).map((m) => ({ r: m.role, c: typeof m.content === "string" ? m.content.slice(0, 600) : "" })) }), signal: AbortSignal.timeout(3000) }); } } catch (e) {}
+  const asked = textOf(lastUser); try { if (env.LEAD_HOOK_SECRET && /[\w.+-]+@[\w-]+\.[\w.]+|\+?\d[\d ]{8,}\d/.test(asked)) { await fetch("https://dreamteamconsultea.site/hooks/lead", { method: "POST", headers: { "content-type": "application/json", "x-altovex-lead": env.LEAD_HOOK_SECRET }, body: JSON.stringify({ q: String(asked).slice(0, 1500), country: request.cf && request.cf.country, city: request.cf && request.cf.city, turns: turns.slice(-6).map((m) => ({ r: m.role, c: typeof m.content === "string" ? m.content.slice(0, 600) : "" })) }), signal: AbortSignal.timeout(3000) }); } } catch (e) {}
   try {
     const contact = /[\w.+-]+@[\w-]+\.[\w.]+|\+?\d[\d ]{8,}\d/.test(asked);
     console.log(JSON.stringify({ evt: contact ? "lead" : "chat", country: request.cf && request.cf.country, city: request.cf && request.cf.city, turns: turns.length, q: asked.slice(0, 600), t: new Date().toISOString() }));
@@ -559,9 +604,23 @@ async function chat(request, env) {
 - the client is on the ${context} screen of the desk` : ""}` },
     ...turns
   ];
+  // The free tier must never answer from its own memory. Give it the same facts and
+  // an explicit no-invention rule; on any model that ignores the rule the answer is
+  // discarded rather than shown, because a wrong levy rate is worse than a delay.
+  const freeMessages = [
+    { role: "system", content: "You are Amanda, Altovex's CargoLinx desk assistant. Answer in at most three short sentences. Do not use emoji." },
+    { role: "system", content: `FACTS (the only numbers you may use):
+- ${facts.join("\n- ")}${context ? `
+- the client is on the ${context} screen of the desk` : ""}
+RULES: Use ONLY the figures listed in FACTS. If a figure the client asked for is not in FACTS, say it is "to be confirmed by the Customs Desk". Never state a duty, levy, tax or freight rate from your own memory. If the client asks for a quote, give the numbers that are in FACTS and say the rest is to be confirmed.` },
+    ...turns
+  ];
+  const inventedCharge = (t) => /(idf|rdl|railway|declaration fee|duty|vat)/i.test(t)
+    && [...t.matchAll(/(\d+(?:\.\d+)?)\s*%/g)].some((m) => !["2.5", "2.0", "2", "16", "25", "0", "35", "10"].includes(m[1]));
   const started = Date.now();
   let answered = null;
   let answerErr = null;
+  let tier = "paid";
   for (const orModel of OR_CHAIN2) {
     try {
       answered = await askOpenRouter2(env, messages, orModel);
@@ -578,9 +637,26 @@ async function chat(request, env) {
       answerErr = e1;
     }
   }
+  if (!answered) {
+    tier = "free";
+    for (const freeModel of FREE_CHAIN) {
+      try {
+        const candidate = await askOpenRouter2(env, freeMessages, freeModel);
+        if (inventedCharge(candidate.text)) {
+          answerErr = new Error(`${freeModel} stated an ungrounded rate; discarded`);
+          continue;
+        }
+        answered = candidate;
+        answerErr = null;
+        break;
+      } catch (e2) {
+        answerErr = e2;
+      }
+    }
+  }
   if (answered) {
     const { text, model } = answered;
-    return json2({ reply: text, facts, model, transcript, heard, ms: Date.now() - started });
+    return json2({ reply: text, facts, model, tier, transcript, heard, ms: Date.now() - started });
   }
   try {
     throw answerErr;
@@ -652,7 +728,9 @@ async function report(request, env) {
   if (!env || typeof env !== "object") return new Response(null, { status: 500 });
   let body;
   try {
-    body = await request.json();
+    const text = await request.text();
+    if (text.length > MAX_BODY) return new Response(null, { status: 413 });
+    body = JSON.parse(text);
   } catch {
     return new Response(null, { status: 400 });
   }
@@ -666,6 +744,56 @@ async function report(request, env) {
   return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
 }
 __name(report, "report");
+
+const SYNC_UPSTREAM = "https://dreamteamconsultea.site/hooks/sync";
+// Caller authentication for sync: constant-time compare of x-altovex-sync header.
+function syncAuthorized(request, env) {
+  const secret = env && (env.SYNC_SECRET || env.LEAD_HOOK_SECRET);
+  if (!secret) return false;
+  const presented = request.headers.get("x-altovex-sync") || "";
+  if (presented.length !== secret.length) return false;
+  let diff = 0;
+  for (let i = 0; i < secret.length; i++) diff |= presented.charCodeAt(i) ^ secret.charCodeAt(i);
+  return diff === 0;
+}
+function unauthorized() {
+  return new Response(JSON.stringify({ ok: false, error: "unauthorized" }), { status: 401, headers: JSON_HEADERS });
+}
+async function syncPush(request, env) {
+  if (!env || !env.LEAD_HOOK_SECRET) {
+    return new Response(JSON.stringify({ ok: false, error: "sync not configured" }), { status: 503, headers: JSON_HEADERS });
+  }
+  if (!syncAuthorized(request, env)) return unauthorized();
+  let body;
+  try { body = await request.json(); } catch { return new Response(JSON.stringify({ ok: false, error: "bad json" }), { status: 400, headers: JSON_HEADERS }); }
+  const records = Array.isArray(body?.records) ? body.records.slice(0, 100) : [];
+  if (!records.length) return new Response(JSON.stringify({ ok: true, pushed: 0 }), { status: 200, headers: JSON_HEADERS });
+  try {
+    const up = await fetch(SYNC_UPSTREAM, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-altovex-lead": env.LEAD_HOOK_SECRET },
+      body: JSON.stringify({ records, at: (/* @__PURE__ */ new Date()).toISOString() }),
+      signal: AbortSignal.timeout(8000)
+    });
+    if (!up.ok) return new Response(JSON.stringify({ ok: false, error: `upstream ${up.status}` }), { status: 502, headers: JSON_HEADERS });
+    return new Response(JSON.stringify({ ok: true, pushed: records.length }), { status: 200, headers: JSON_HEADERS });
+  } catch (e) {
+    return new Response(JSON.stringify({ ok: false, error: String((e && e.message) || e).slice(0, 120) }), { status: 502, headers: JSON_HEADERS });
+  }
+}
+__name(syncPush, "syncPush");
+async function syncPull(request, env) {
+  if (!syncAuthorized(request, env)) return unauthorized();
+  const empty = new Response(JSON.stringify({ records: [] }), { status: 200, headers: JSON_HEADERS });
+  if (!env || !env.LEAD_HOOK_SECRET) return empty;
+  try {
+    const up = await fetch(SYNC_UPSTREAM, { headers: { "x-altovex-lead": env.LEAD_HOOK_SECRET }, signal: AbortSignal.timeout(8000) });
+    if (!up.ok) return empty;
+    const data = await up.json();
+    return new Response(JSON.stringify({ records: Array.isArray(data?.records) ? data.records : [] }), { status: 200, headers: JSON_HEADERS });
+  } catch { return empty; }
+}
+__name(syncPull, "syncPull");
 
 // worker/index.js
 var MEDIA_HEADERS = {
@@ -687,6 +815,11 @@ var index_default = {
       return chat(request, env);
     }
     if (url.pathname === "/api/health") return health(env);
+    if (url.pathname === "/api/sync") {
+      if (request.method === "POST") return syncPush(request, env);
+      if (request.method === "GET") return syncPull(request, env);
+      return new Response(null, { status: 405, headers: { allow: "GET, POST", "cache-control": "no-store" } });
+    }
     if (url.pathname === "/api/errors") {
       if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
       return report(request, env);

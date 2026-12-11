@@ -219,11 +219,35 @@ export function exactRoute(stops, matrix) {
   return best;
 }
 
-/** Exact while a day is small, heuristic when it is not — the same function either way. */
+/**
+ * Exact while a day is small, heuristic when it is not — the same function either way.
+ *
+ * Above the exact cap the answer depends on where the improvement loop starts, and a single
+ * seed has blind spots: savings can build a tour that 2-opt and or-opt cannot walk out of, and
+ * on a rare instance that seed lands *worse* than no help at all. So we improve from every
+ * plausible seed — savings, and the unaided nearest-neighbour order — and keep the shortest.
+ * The cost is one extra local search per plan (single-digit milliseconds at forty stops) for the
+ * guarantee that we never hand a dispatcher a route worse than a driver would have taken alone.
+ */
 export function sequenceRoute(stops, matrix, { exactUpTo = EXACT_STOPS } = {}) {
   if (stops.length === 0) return [];
   if (stops.length <= exactUpTo) return exactRoute(stops, matrix);
-  return improveRoute(savingsRoute(stops, matrix), matrix);
+
+  const seeds = [
+    savingsRoute(stops, matrix),
+    nearestNeighbourRoute(stops, matrix),
+  ];
+  let best = null;
+  let bestLen = Infinity;
+  for (const seed of seeds) {
+    const improved = improveRoute(seed, matrix);
+    const len = routeLength(improved, matrix);
+    if (len < bestLen - 1e-9) {
+      bestLen = len;
+      best = improved;
+    }
+  }
+  return best;
 }
 
 /**

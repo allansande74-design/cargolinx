@@ -54,4 +54,4 @@ under `node_modules` at install time; the project is MIT licensed (see `LICENSE`
 
 ## Contact
 
-Dreamteam Consulting Company (DreamTeQ) / Altovex Global Logistics — dreamteamconsult@gmx.com
+Dreamteam Consulting Company (DreamTeQ) / Altovex Global Logistics — allan@altovexgl.co.ke
