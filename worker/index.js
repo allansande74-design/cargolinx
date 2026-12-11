@@ -965,6 +965,112 @@ function limitHeaders(decision) {
 }
 __name(limitHeaders, "limitHeaders");
 
+// worker/loconav-proxy.mjs
+var PROXY_HOSTS = {
+  global: "https://api.a.loconav.com",
+  ksa: "https://sa.loconav.com",
+  oman: "https://om.loconav.com",
+  nepal: "https://np.loconav.com"
+};
+var LOCONAV_AUTH_HEADER = "User-Authentication";
+function safeVehicleId(id) {
+  if (id == null) return null;
+  const s = String(id).trim();
+  if (!s || s.length > 64) return null;
+  if (s.includes("/") || s.includes("\\") || s.includes("..") || s.includes("%")) return null;
+  if (!/^[A-Za-z0-9 _-]+$/.test(s)) return null;
+  return s;
+}
+__name(safeVehicleId, "safeVehicleId");
+function loconavUpstream(kind, opts = {}) {
+  const region = opts.region || "global";
+  const host = PROXY_HOSTS[region];
+  if (!host) return null;
+  if (kind === "vehicles") {
+    const u = new URL(host + "/integration/api/v1/vehicles");
+    u.searchParams.set("pagination", JSON.stringify({ page: Number(opts.page) || 1, pageSize: Math.min(200, Number(opts.pageSize) || 50) }));
+    return u.toString();
+  }
+  if (kind === "location") {
+    const id = safeVehicleId(opts.vehicleId);
+    if (!id) return null;
+    return host + `/integration/api/v1/vehicles/${encodeURIComponent(id)}/location`;
+  }
+  return null;
+}
+__name(loconavUpstream, "loconavUpstream");
+async function loconavProxyRead(kind, opts, token) {
+  const url = loconavUpstream(kind, opts);
+  if (!url) return { status: 400, body: { error: "unsupported LocoNav read" } };
+  if (!token) return { status: 401, body: { error: "no LocoNav token on this request" } };
+  let res;
+  try {
+    res = await fetch(url, { headers: { [LOCONAV_AUTH_HEADER]: token, Accept: "application/json" } });
+  } catch (err) {
+    return { status: 502, body: { error: `LocoNav unreachable: ${String(err.message ?? err).slice(0, 120)}` } };
+  }
+  if (res.status === 401) return { status: 401, body: { error: "LocoNav rejected the token" } };
+  if (res.status === 404) return { status: 404, body: { error: "LocoNav has no such path - confirm with the SPOC" } };
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    return { status: 502, body: { error: `LocoNav ${res.status}`, detail: text.slice(0, 160) } };
+  }
+  let body;
+  try {
+    body = await res.json();
+  } catch {
+    return { status: 502, body: { error: "LocoNav returned a body that is not JSON" } };
+  }
+  return { status: 200, body };
+}
+__name(loconavProxyRead, "loconavProxyRead");
+function scrubToken(value, token) {
+  if (!token || token.length < 8) return value;
+  if (typeof value === "string") return value.split(token).join("[redacted]");
+  if (Array.isArray(value)) return value.map((v) => scrubToken(v, token));
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const k in value) out[k] = scrubToken(value[k], token);
+    return out;
+  }
+  return value;
+}
+__name(scrubToken, "scrubToken");
+async function fleetProxy(request, env) {
+  const url = new URL(request.url);
+  if (request.method !== "GET") return methodNotAllowed(["GET"]);
+  const token = request.headers.get(LOCONAV_AUTH_HEADER) || env.LOCONAV_TOKEN || "";
+  const region = url.searchParams.get("region") || "global";
+  let kind = null;
+  let opts = { region };
+  if (url.pathname === "/api/fleet/vehicles") {
+    kind = "vehicles";
+    opts.page = url.searchParams.get("page") || 1;
+    opts.pageSize = url.searchParams.get("pageSize") || 50;
+  } else if (url.pathname.startsWith("/api/fleet/vehicles/")) {
+    const m = url.pathname.match(/^\/api\/fleet\/vehicles\/([^/]+)\/location$/);
+    if (!m) return apiNotFound(url.pathname);
+    kind = "location";
+    opts.vehicleId = decodeURIComponent(m[1]);
+  } else {
+    return apiNotFound(url.pathname);
+  }
+  const decision = await limitHit(storeFor(env), `fleet:${request.headers.get("cf-connecting-ip") || "unknown"}`, Date.now(), { windowMs: 6e4, max: 120 });
+  if (decision.limited) {
+    return new Response(JSON.stringify({ error: "too many tracking reads; try again shortly" }), {
+      status: 429,
+      headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...limitHeaders({ ...decision, reset: decision.reset }) }
+    });
+  }
+  const r = await loconavProxyRead(kind, opts, token);
+  const safe = scrubToken(r.body, token);
+  return new Response(JSON.stringify(safe), {
+    status: r.status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
+  });
+}
+__name(fleetProxy, "fleetProxy");
+
 // worker/index.js
 var MEDIA_HEADERS = {
   "accept-ranges": "bytes",
@@ -1008,6 +1114,10 @@ var index_default = {
       claimed = true;
       if (request.method !== "POST") return harden(methodNotAllowed(["POST"]));
       return harden(withCors(await report(request, env), request));
+    }
+    if (url.pathname === "/api/fleet" || url.pathname.startsWith("/api/fleet/")) {
+      claimed = true;
+      return harden(withCors(await fleetProxy(request, env), request));
     }
 
     // An unknown /api/* route must be a JSON 404, never the HTML shell with a 200.

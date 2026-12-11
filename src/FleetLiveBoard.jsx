@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  config as loconavConfig,
-  vehicles as loconavVehicles,
-  currentLocation as loconavLocation,
+  vehiclesViaProxy as loconavVehicles,
+  locationViaProxy as loconavLocation,
+  LoconavNotConfigured,
 } from "../engine/loconav.mjs";
 import { buildBoard, dispatchLine } from "../engine/fleet-board.mjs";
 import FleetMap from "./FleetMap.jsx";
@@ -34,15 +34,14 @@ export default function FleetLiveBoard({ lonState, region = "global" }) {
       setStatus("loading");
       setError("");
       try {
-        const cfg = loconavConfig({ region });
         // The token is held by the settings panel; read it back from storage.
         const saved = JSON.parse(localStorage.getItem("cc_kv:loconav") || "{}");
-        const withToken = { ...cfg, token: saved.token ?? null, configured: Boolean(saved.token) };
-        if (!withToken.token) {
+        const token = saved.token ?? null;
+        if (!token) {
           setStatus("untracked");
           return;
         }
-        const list = await loconavVehicles(withToken, { page: 1, pageSize: 100 });
+        const list = await loconavVehicles(token, { region, page: 1, pageSize: 100 });
         const vehicles = Array.isArray(list) ? list : list?.data ?? list?.vehicles ?? [];
         const fixes = {};
         await Promise.all(
@@ -50,7 +49,7 @@ export default function FleetLiveBoard({ lonState, region = "global" }) {
             const id = v?.vehicleId ?? v?.id ?? v?.regNo ?? null;
             if (id == null) return;
             try {
-              const loc = await loconavLocation(withToken, id);
+              const loc = await loconavLocation(token, id, { region });
               const p = loc?.location ?? loc?.data ?? loc;
               if (p && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng))) {
                 fixes[id] = {

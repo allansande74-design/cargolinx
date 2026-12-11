@@ -71,6 +71,35 @@ export const currentLocation = (cfg, vehicleId) => get(cfg, "location", { pathPa
 export const videoStream = (cfg, vehicleId) => get(cfg, "video_stream", { pathParams: { vehicleId } });
 export const alerts = (cfg, opts) => get(cfg, "alerts", opts);
 
+/**
+ * Proxied reads, used by the browser.
+ *
+ * LocoNav sends no Access-Control-Allow-Origin, so a browser cannot call it
+ * directly. The desk goes through its own Worker, which forwards the token in
+ * the User-Authentication header and returns only the two reads the board needs.
+ */
+const PROXY_BASE = "/api/fleet";
+
+function proxyGet(path, token, region) {
+  if (!token) throw new LoconavNotConfigured();
+  const u = new URL(PROXY_BASE + path, globalThis.location?.origin ?? "https://desk.example");
+  if (region) u.searchParams.set("region", region);
+  return fetch(u.toString(), { headers: { [LOCONAV.authHeader]: token, Accept: "application/json" } })
+    .then(async (res) => {
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body?.error ?? `tracking read failed (${res.status})`);
+      return body;
+    });
+}
+
+/** Fleet list via the desk proxy. */
+export const vehiclesViaProxy = (token, { region = "global", page = 1, pageSize = 50 } = {}) =>
+  proxyGet(`/vehicles?page=${page}&pageSize=${pageSize}`, token, region);
+
+/** One vehicle's position via the desk proxy. */
+export const locationViaProxy = (token, vehicleId, { region = "global" } = {}) =>
+  proxyGet(`/vehicles/${encodeURIComponent(vehicleId.trim())}/location`, token, region);
+
 /** Probe what a token can actually do. Reports the truth, including a wrong path. */
 export async function probe(cfg) {
   if (!cfg?.configured) return { configured: false, reachable: false, detail: "no token" };
