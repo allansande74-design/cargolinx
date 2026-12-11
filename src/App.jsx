@@ -12,6 +12,7 @@ import { country, integrationState, expressReadiness, COUNTRY_EXTRAS } from "../
 import { createAccount, createUser, can, assertCan, scoped, documentHeader, creditDecision, ROLES } from "../engine/accounts.mjs";
 import { createOrder, advance, nextStage, blockersFor, receiveGoods, dispatch as dispatchOrder, deliver as deliverOrder, slaState, STAGES as ORDER_STAGES, ORDER_TYPES } from "../engine/orders.mjs";
 import { config as loconavConfig, probe as loconavProbe, parseWebhook, trackingState, LOCONAV } from "../engine/loconav.mjs";
+import FleetLiveBoard from "./FleetLiveBoard.jsx";
 import { LANES, exportLaneRows } from "../engine/lanes.mjs";
 import { BUILD } from "./buildInfo.mjs";
 import { parseSpec, compareOffers, dropshipDecision, rfqDraft, landedPerUnit } from "../engine/sourcing.mjs";
@@ -1587,6 +1588,9 @@ function OrdersView({ user, accounts }) {
         <p className="hint" style={{ marginTop: 8 }}>
           Position comes from the vehicle, never from the app. Until a token is in place the desk shows no location rather than a guess. Video telematics and live stream are listed in the adapter and are marked "confirm" with the SPOC.
         </p>
+
+        <FleetLiveBoard lonState={lonState} region={lonRegion} />
+
         <div className="grid" style={{ marginTop: 10 }}>
           <label className="field" style={{ gridColumn: "1 / -1" }}>Paste a GPS or alert webhook to test the mapping
             <textarea rows="3" value={hook} onChange={(e) => setHook(e.target.value)} placeholder='{"vehicleId":"KDG 123A","lat":-1.2921,"lng":36.8219,"speed":54,"timestamp":1793000000}' />
