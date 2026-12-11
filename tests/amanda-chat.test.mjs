@@ -97,7 +97,11 @@ test("a GET is refused and a bodyless POST is refused", async () => {
 test("the worker runs before the asset handler for the Amanda route", async () => {
   const { readFileSync } = await import("node:fs");
   const cfg = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
-  assert.match(cfg, /"\/api\/amanda\/\*"/, "run_worker_first must cover /api/amanda/* or the route 405s");
+  const m = cfg.match(/"run_worker_first"\s*:\s*\[([^\]]*)\]/);
+  assert.ok(m, "run_worker_first must be declared");
+  const paths = [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]);
+  const covered = paths.some((p) => p === "/api/amanda/*" || (p.endsWith("/*") && "/api/amanda/chat".startsWith(p.slice(0, -1))));
+  assert.ok(covered, "run_worker_first must cover /api/amanda/* or the route 405s");
 });
 
 // ---------------------------------------------------------------------------- voice and pictures

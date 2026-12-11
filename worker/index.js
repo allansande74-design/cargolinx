@@ -89,12 +89,12 @@ async function handle(request, env) {
     return json({ error: "unauthorized" }, 401);
   }
   const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
-  const rl = rateLimited(ip);
+  const rl = await limitHit(storeFor(env), `meta:${ip}`);
   if (rl.limited) {
     return json(
       { error: "too many model calls from this address; try again shortly" },
       429,
-      { "retry-after": String(Math.ceil((rl.reset - Date.now()) / 1e3)) }
+      limitHeaders(rl)
     );
   }
   const headers = { authorization: `Bearer ${env.META_API_KEY}` };
@@ -559,7 +559,15 @@ __name(askModel, "askModel");
 async function chat(request, env) {
   if (request.method !== "POST") return json2({ error: "POST only" }, 405);
   const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
-  if (limited(ip)) return json2({ error: "Too many questions just now. Please try again in a few minutes." }, 429);
+  // Durable limiter: shared across the deployment when RATE_LIMIT is bound,
+  // per-isolate otherwise. Falls open on a store fault but reports headers.
+  const decision = await limitHit(storeFor(env), `chat:${ip}`);
+  if (decision.limited) {
+    const r = json2({ error: "Too many questions just now. Please try again in a few minutes." }, 429);
+    const headers = new Headers(r.headers);
+    for (const [k, v] of Object.entries(limitHeaders(decision))) headers.set(k, v);
+    return new Response(r.body, { status: r.status, headers });
+  }
   let body;
   try {
     body = await request.json();
@@ -795,6 +803,168 @@ async function syncPull(request, env) {
 }
 __name(syncPull, "syncPull");
 
+// worker/harden.mjs
+var SECURITY_HEADERS = {
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "referrer-policy": "strict-origin-when-cross-origin",
+  "permissions-policy": "geolocation=(), microphone=(), camera=()",
+  "strict-transport-security": "max-age=31536000; includeSubDomains",
+  "cross-origin-opener-policy": "same-origin"
+};
+var CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.tile.openstreetmap.org https://tile.openstreetmap.org; connect-src 'self' https://*.tile.openstreetmap.org; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+var ALLOWED_ORIGINS = [
+  "https://altovexcargolinx.allansande74.workers.dev",
+  "https://amanda.altovexgl.co.ke",
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+  "http://localhost:4173"
+];
+function harden(response) {
+  const headers = new Headers(response.headers);
+  for (const k in SECURITY_HEADERS) {
+    if (!headers.has(k)) headers.set(k, SECURITY_HEADERS[k]);
+  }
+  const ct = headers.get("content-type") || "";
+  if (ct.includes("text/html") && !headers.has("content-security-policy")) {
+    headers.set("content-security-policy", CSP);
+  }
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+__name(harden, "harden");
+function corsHeaders(request, allowed = ALLOWED_ORIGINS) {
+  const origin = request.headers.get("origin");
+  if (!origin) return {};
+  if (!allowed.includes(origin)) return { vary: "origin" };
+  return {
+    "access-control-allow-origin": origin,
+    "access-control-allow-methods": "GET, POST, OPTIONS",
+    "access-control-allow-headers": "content-type, authorization",
+    "access-control-max-age": "86400",
+    vary: "origin"
+  };
+}
+__name(corsHeaders, "corsHeaders");
+function withCors(response, request, allowed = ALLOWED_ORIGINS) {
+  const add = corsHeaders(request, allowed);
+  if (Object.keys(add).length === 0) return response;
+  const headers = new Headers(response.headers);
+  for (const k in add) headers.set(k, add[k]);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+__name(withCors, "withCors");
+function preflight(request, allowed = ALLOWED_ORIGINS) {
+  if (request.method !== "OPTIONS") return null;
+  const origin = request.headers.get("origin");
+  const add = corsHeaders(request, allowed);
+  const ok = origin && Object.keys(add).includes("access-control-allow-origin");
+  return new Response(null, {
+    status: ok ? 204 : 403,
+    headers: ok ? { ...add, "content-length": "0" } : { vary: "origin" }
+  });
+}
+__name(preflight, "preflight");
+function apiNotFound(pathname) {
+  return new Response(JSON.stringify({ error: "no such endpoint", path: pathname }), {
+    status: 404,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
+  });
+}
+__name(apiNotFound, "apiNotFound");
+function methodNotAllowed(allow) {
+  return new Response(null, {
+    status: 405,
+    headers: { allow: allow.join(", "), "cache-control": "no-store" }
+  });
+}
+__name(methodNotAllowed, "methodNotAllowed");
+function isUnclaimedApi(pathname) {
+  return pathname === "/api" || pathname.startsWith("/api/");
+}
+__name(isUnclaimedApi, "isUnclaimedApi");
+
+// worker/ratelimit.mjs
+var RL_LIMIT = { windowMs: 10 * 60 * 1e3, max: 40 };
+function memoryStore(opts = {}) {
+  const max = opts.max || 5e3;
+  const hits3 = /* @__PURE__ */ new Map();
+  return {
+    durable: false,
+    async get(key) {
+      return hits3.get(key) ?? null;
+    },
+    async set(key, value) {
+      hits3.set(key, value);
+      if (hits3.size > max) {
+        const now = Date.now();
+        for (const [k, v] of hits3) if (now > v.reset) hits3.delete(k);
+        if (hits3.size > max) {
+          const excess = hits3.size - max;
+          let i = 0;
+          for (const k of hits3.keys()) {
+            if (i++ >= excess) break;
+            hits3.delete(k);
+          }
+        }
+      }
+    },
+    size: () => hits3.size
+  };
+}
+__name(memoryStore, "memoryStore");
+function kvStore(kv) {
+  return {
+    durable: true,
+    async get(key) {
+      const raw = await kv.get(key, "json");
+      if (raw == null) return null;
+      if (typeof raw === "string") {
+        try { return JSON.parse(raw); } catch { return null; }
+      }
+      return raw;
+    },
+    async set(key, value) {
+      const ttl2 = Math.max(60, Math.ceil((value.reset - Date.now()) / 1e3));
+      await kv.put(key, JSON.stringify(value), { expirationTtl: ttl2 });
+    },
+    size: () => -1
+  };
+}
+__name(kvStore, "kvStore");
+function storeFor(env) {
+  if (env && env.RATE_LIMIT && typeof env.RATE_LIMIT.get === "function") return kvStore(env.RATE_LIMIT);
+  if (!globalThis.__ccMemoryStore) globalThis.__ccMemoryStore = memoryStore();
+  return globalThis.__ccMemoryStore;
+}
+__name(storeFor, "storeFor");
+async function limitHit(store, key, now = Date.now(), config = RL_LIMIT) {
+  const windowKey = `rl:${key}`;
+  let row;
+  try {
+    row = await store.get(windowKey);
+  } catch {
+    return { limited: false, remaining: config.max, reset: now + config.windowMs, durable: store.durable, degraded: true };
+  }
+  if (!row || now > row.reset) row = { count: 0, reset: now + config.windowMs };
+  row.count += 1;
+  try {
+    await store.set(windowKey, row);
+  } catch {
+    return { limited: row.count > config.max, remaining: Math.max(0, config.max - row.count), reset: row.reset, durable: store.durable, degraded: true };
+  }
+  return { limited: row.count > config.max, remaining: Math.max(0, config.max - row.count), reset: row.reset, durable: store.durable, degraded: false };
+}
+__name(limitHit, "limitHit");
+function limitHeaders(decision) {
+  return {
+    "x-ratelimit-limit": String(RL_LIMIT.max),
+    "x-ratelimit-remaining": String(decision.remaining),
+    "x-ratelimit-reset": String(Math.ceil(decision.reset / 1e3)),
+    ...decision.limited ? { "retry-after": String(Math.max(1, Math.ceil((decision.reset - Date.now()) / 1e3))) } : {}
+  };
+}
+__name(limitHeaders, "limitHeaders");
+
 // worker/index.js
 var MEDIA_HEADERS = {
   "accept-ranges": "bytes",
@@ -808,27 +978,48 @@ var index_default = {
         console.log(JSON.stringify({ evt: "visit", path: url.pathname, country: request.cf && request.cf.country, city: request.cf && request.cf.city, ref: request.headers.get("referer") || "", ua: (request.headers.get("user-agent") || "").slice(0, 140), t: new Date().toISOString() }));
       }
     } catch (e) {}
+
+    // CORS preflight is answered before routing; a foreign origin gets 403.
+    const pf = preflight(request);
+    if (pf) return harden(withCors(pf, request));
+
+    let claimed = false;
     if (url.pathname === "/api/meta" || url.pathname.startsWith("/api/meta/")) {
-      return handle(request, env);
+      claimed = true;
+      return harden(withCors(await handle(request, env), request));
     }
     if (url.pathname === "/api/amanda/chat") {
-      return chat(request, env);
+      claimed = true;
+      if (request.method !== "POST") return harden(methodNotAllowed(["POST"]));
+      return harden(withCors(await chat(request, env), request));
     }
-    if (url.pathname === "/api/health") return health(env);
+    if (url.pathname === "/api/health") {
+      claimed = true;
+      if (request.method !== "GET" && request.method !== "HEAD") return harden(methodNotAllowed(["GET", "HEAD"]));
+      return harden(withCors(health(env), request));
+    }
     if (url.pathname === "/api/sync") {
-      if (request.method === "POST") return syncPush(request, env);
-      if (request.method === "GET") return syncPull(request, env);
-      return new Response(null, { status: 405, headers: { allow: "GET, POST", "cache-control": "no-store" } });
+      claimed = true;
+      if (request.method === "POST") return harden(withCors(await syncPush(request, env), request));
+      if (request.method === "GET") return harden(withCors(await syncPull(request, env), request));
+      return harden(methodNotAllowed(["GET", "POST"]));
     }
     if (url.pathname === "/api/errors") {
-      if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
-      return report(request, env);
+      claimed = true;
+      if (request.method !== "POST") return harden(methodNotAllowed(["POST"]));
+      return harden(withCors(await report(request, env), request));
     }
+
+    // An unknown /api/* route must be a JSON 404, never the HTML shell with a 200.
+    if (!claimed && isUnclaimedApi(url.pathname)) {
+      return harden(apiNotFound(url.pathname));
+    }
+
     if (request.method !== "GET" && request.method !== "HEAD") {
-      return env.ASSETS.fetch(request);
+      return harden(await env.ASSETS.fetch(request));
     }
     if (!isMediaPath(url.pathname)) {
-      return env.ASSETS.fetch(request);
+      return harden(await env.ASSETS.fetch(request));
     }
     const asset = await env.ASSETS.fetch(new Request(url.toString(), { method: "GET" }));
     if (!asset.ok) return asset;
