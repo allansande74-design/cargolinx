@@ -53,3 +53,6 @@ scripts/apply_send_lock.sh
 scripts/live-calls-*.mjs
 docs/live_calls_*.json
 docs/gemini_live_calls_*.json
+
+# local site copy used to serve the container (build output)
+site/

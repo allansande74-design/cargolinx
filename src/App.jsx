@@ -1589,7 +1589,7 @@ function OrdersView({ user, accounts }) {
           Position comes from the vehicle, never from the app. Until a token is in place the desk shows no location rather than a guess. Video telematics and live stream are listed in the adapter and are marked "confirm" with the SPOC.
         </p>
 
-        <FleetLiveBoard lonState={lonState} region={lonRegion} />
+        <FleetLiveBoard lonState={lonState} region={lonRegion} feed={fix} />
 
         <div className="grid" style={{ marginTop: 10 }}>
           <label className="field" style={{ gridColumn: "1 / -1" }}>Paste a GPS or alert webhook to test the mapping

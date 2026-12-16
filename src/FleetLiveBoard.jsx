@@ -5,7 +5,11 @@ import {
   LoconavNotConfigured,
 } from "../engine/loconav.mjs";
 import { buildBoard, dispatchLine } from "../engine/fleet-board.mjs";
+import { ingestFix, ingestLine, trimLog } from "../engine/feed-ingest.mjs";
+import { kvGet, kvSet } from "./lib/db.js";
 import FleetMap from "./FleetMap.jsx";
+
+const FLEET_KEY = "cc_kv:fleet";
 
 /**
  * FleetLiveBoard — the fleet as it actually is.
@@ -16,7 +20,7 @@ import FleetMap from "./FleetMap.jsx";
  * dropped vehicle and never an invented pin. Without a token the board still
  * renders and says, plainly, that nothing is being tracked.
  */
-export default function FleetLiveBoard({ lonState, region = "global" }) {
+export default function FleetLiveBoard({ lonState, region = "global", feed = null }) {
   const [rows, setRows] = useState([]);
   const [status, setStatus] = useState("idle");
   const [error, setError] = useState("");
@@ -24,13 +28,29 @@ export default function FleetLiveBoard({ lonState, region = "global" }) {
   const [refresh, setRefresh] = useState(0);
 
   useEffect(() => {
-    if (!lonState?.configured) {
-      setRows([]);
-      setStatus("untracked");
-      return;
-    }
     let cancelled = false;
     (async () => {
+      // Feed-first: a stored fix from any source (pasted webhook, pushed GPS,
+      // a partner's system) draws immediately, with no LocoNav token at all.
+      const stored = (await kvGet(FLEET_KEY, null)) ?? null;
+
+      if (!lonState?.configured) {
+        if (stored && (stored.vehicles ?? []).length) {
+          const board = buildBoard({
+            vehicles: stored.vehicles,
+            fixes: stored.fixes ?? {},
+            now: new Date(),
+          });
+          if (cancelled) return;
+          setRows(board.rows);
+          setStatus("ready");
+        } else {
+          setRows([]);
+          setStatus("untracked");
+        }
+        return;
+      }
+
       setStatus("loading");
       setError("");
       try {
@@ -79,7 +99,32 @@ export default function FleetLiveBoard({ lonState, region = "global" }) {
     return () => {
       cancelled = true;
     };
-  }, [lonState?.configured, region, refresh]);
+  }, [lonState?.configured, region, refresh, feed]);
+
+  // A fix arriving from the desk's webhook box (or any feed) is merged into the
+  // stored fleet, then the board is rebuilt. Nothing is invented: a rejected
+  // payload leaves the fleet untouched and says why.
+  useEffect(() => {
+    if (!feed) return;
+    let cancelled = false;
+    (async () => {
+      const stored = (await kvGet(FLEET_KEY, null)) ?? { vehicles: [], fixes: {}, log: [] };
+      const result = ingestFix(stored, feed, { now: new Date() });
+      const next = {
+        vehicles: result.vehicles,
+        fixes: result.fixes,
+        log: trimLog([...(stored.log ?? []), { at: new Date().toISOString(), line: ingestLine(result) }]),
+      };
+      await kvSet(FLEET_KEY, next);
+      if (cancelled) return;
+      const board = buildBoard({ vehicles: next.vehicles, fixes: next.fixes, now: new Date() });
+      setRows(board.rows);
+      setStatus(board.rows.length ? "ready" : "untracked");
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [feed]);
 
   const board = useMemo(() => {
     const markers = rows.filter((r) => r.position);
@@ -98,7 +143,7 @@ export default function FleetLiveBoard({ lonState, region = "global" }) {
   if (status === "untracked") {
     return (
       <div className="notice" style={{ marginTop: 12 }}>
-        No LocoNav token yet. The fleet board will populate the moment a token is entered above — until then there is nothing truthful to draw.
+        No position has been received yet. Paste a GPS payload below or connect a feed — the moment one real fix arrives the truck is drawn here. Until then there is nothing truthful to draw.
       </div>
     );
   }

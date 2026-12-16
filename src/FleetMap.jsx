@@ -28,7 +28,31 @@ export default function FleetMap({ markers = [], country = "KE", selected = null
     }).addTo(map);
     mapRef.current = map;
     layerRef.current = L.layerGroup().addTo(map);
+
+    // The desk mounts this map inside a tab that is hidden at first paint, so
+    // Leaflet measures a zero-size container and draws every pin at the origin.
+    // Invalidate once the element has real dimensions, and again on resize.
+    const fixSize = () => {
+      if (!hostRef.current) return;
+      const w = hostRef.current.clientWidth;
+      const h = hostRef.current.clientHeight;
+      if (w > 0 && h > 0) map.invalidateSize({ animate: false });
+    };
+    const raf = requestAnimationFrame(fixSize);
+    const t = setTimeout(fixSize, 250);
+    let ro = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(fixSize);
+      ro.observe(hostRef.current);
+    } else {
+      window.addEventListener("resize", fixSize);
+    }
+
     return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(t);
+      if (ro) ro.disconnect();
+      else window.removeEventListener("resize", fixSize);
       map.remove();
       mapRef.current = null;
       layerRef.current = null;
