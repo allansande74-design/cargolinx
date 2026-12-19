@@ -646,38 +646,19 @@ RULES: Use ONLY the figures listed in FACTS. If a figure the client asked for is
   const started = Date.now();
   let answered = null;
   let answerErr = null;
-  let tier = "paid";
-  for (const orModel of OR_CHAIN2) {
+  let tier = "free";
+  for (const freeModel of FREE_CHAIN) {
     try {
-      answered = await askOpenRouter2(env, messages, orModel);
-      break;
-    } catch (e0) {
-      answerErr = e0;
-    }
-  }
-  if (!answered) {
-    try {
-      answered = await askModel(env, messages);
-      answerErr = null;
-    } catch (e1) {
-      answerErr = e1;
-    }
-  }
-  if (!answered) {
-    tier = "free";
-    for (const freeModel of FREE_CHAIN) {
-      try {
-        const candidate = await askOpenRouter2(env, freeMessages, freeModel);
-        if (inventedCharge(candidate.text)) {
-          answerErr = new Error(`${freeModel} stated an ungrounded rate; discarded`);
-          continue;
-        }
-        answered = candidate;
-        answerErr = null;
-        break;
-      } catch (e2) {
-        answerErr = e2;
+      const candidate = await askOpenRouter2(env, freeMessages, freeModel);
+      if (inventedCharge(candidate.text)) {
+        answerErr = new Error(`${freeModel} stated an ungrounded rate; discarded`);
+        continue;
       }
+      answered = candidate;
+      answerErr = null;
+      break;
+    } catch (e2) {
+      answerErr = e2;
     }
   }
   if (!answered) {
@@ -693,6 +674,26 @@ RULES: Use ONLY the figures listed in FACTS. If a figure the client asked for is
         break;
       } catch (e3) {
         answerErr = e3;
+      }
+    }
+  }
+  if (!answered) {
+    tier = "paid";
+    try {
+      answered = await askModel(env, messages);
+      answerErr = null;
+    } catch (e1) {
+      answerErr = e1;
+    }
+  }
+  if (!answered) {
+    tier = "paid";
+    for (const orModel of OR_CHAIN2) {
+      try {
+        answered = await askOpenRouter2(env, messages, orModel);
+        break;
+      } catch (e0) {
+        answerErr = e0;
       }
     }
   }
