@@ -515,10 +515,28 @@ const OR_CHAIN2 = ["anthropic/claude-sonnet-5.5", "moonshotai/kimi-k3", "google/
 // IDF), but grounded they return 2.5% / 2.0% / 16% correctly and refuse unknown
 // HS lines cleanly. Order is by measured answer quality, best first.
 const FREE_CHAIN = [
-  "nvidia/nemotron-3-ultra-550b-a55b:free",
+  "nvidia/nemotron-3.5-lightning:free",
+  "nvidia/nemotron-3.5-super-vl:free",
   "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-  "meta/muse-ember-1.1:free",
 ];
+const NVIDIA_CHAIN = [
+  "nvidia/nemotron-3.5-lightning-30b-a3b",
+  "nvidia/nemotron-3.5-super-vl-120b-a12b",
+];
+async function askNvidia(env, messages, model) {
+  const key = env.NVIDIA_API_KEY;
+  if (!key) throw new Error("no nvidia key");
+  const res = await fetch("https://integrate.api.nvidia.com/v1/chat/completions", {
+    method: "POST",
+    headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+    body: JSON.stringify({ model, messages, max_tokens: 700, temperature: 0.2 })
+  });
+  if (!res.ok) throw new Error(`nvidia ${res.status}`);
+  const out = await res.json();
+  const text = clean(out?.choices?.[0]?.message?.content ?? "");
+  if (!text) throw new Error("empty answer");
+  return { text, model: out?.model ?? model };
+}
 async function askOpenRouter2(env, messages, model) {
   const key3 = env.OPENROUTER_API_KEY;
   if (!key3) throw new Error("no openrouter key");
@@ -659,6 +677,22 @@ RULES: Use ONLY the figures listed in FACTS. If a figure the client asked for is
         break;
       } catch (e2) {
         answerErr = e2;
+      }
+    }
+  }
+  if (!answered) {
+    for (const nimModel of NVIDIA_CHAIN) {
+      try {
+        const candidate = await askNvidia(env, freeMessages, nimModel);
+        if (inventedCharge(candidate.text)) {
+          answerErr = new Error(`${nimModel} stated an ungrounded rate; discarded`);
+          continue;
+        }
+        answered = candidate;
+        answerErr = null;
+        break;
+      } catch (e3) {
+        answerErr = e3;
       }
     }
   }
