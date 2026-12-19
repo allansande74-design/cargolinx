@@ -8,12 +8,6 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/demo/*", "/api", "/api/*"]
   },
-  // Durable rate limiting. Bind a KV namespace named RATE_LIMIT ahead of deploy:
-  //   npx wrangler kv namespace create RATE_LIMIT
-  // then paste its id below. Without it the limiter is per-isolate and says so.
-  "kv_namespaces": [
-    { "binding": "RATE_LIMIT", "id": "PLACEHOLDER_CREATE_WITH_WRANGLER_KV_NAMESPACE_CREATE" }
-  ],
   "observability": { "enabled": true }
 }
 
