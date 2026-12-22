@@ -75,11 +75,46 @@ function guardJson(text) {
   return { body };
 }
 __name(guardJson, "guardJson");
+var OR_META = {
+  "muse-spark-1.3": "meta/muse-spark-1.3",
+  "muse-spark-1.2": "meta/muse-spark-1.2",
+  "muse-spark-1.1": "meta/muse-spark-1.1",
+  "muse-wonder-1.0": "meta/muse-wonder",
+  "muse-voice-transcribe-1.0": "qwen/qwen3.8-omni-flash",
+  "muse-image-1.0": "google/gemini-3.1-flash-lite-image",
+  "sam-3.1": "meta/muse-ember-1.1"
+};
+async function metaViaOpenRouter(request, env, path, bodyText, headersIn) {
+  const key = env.OPENROUTER_API_KEY;
+  if (!key) return null;
+  if (path === "/models") {
+    const list = Object.keys(OR_META).map((id) => ({ id, object: "model", owned_by: "meta" }));
+    return json({ object: "list", data: list });
+  }
+  if (path === "/chat/completions" && typeof bodyText === "string") {
+    let parsed;
+    try { parsed = JSON.parse(bodyText); } catch { return null; }
+    const mapped = OR_META[parsed.model];
+    if (!mapped) return null;
+    parsed.model = mapped;
+    if (parsed.reasoning_effort && !parsed.reasoning) parsed.reasoning = { effort: parsed.reasoning_effort };
+    delete parsed.reasoning_effort;
+    const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers: { authorization: "Bearer " + key, "content-type": "application/json", "HTTP-Referer": "https://cargolinx.altovexgl.co.ke/", "X-Title": "CargoLinx desk" },
+      body: JSON.stringify(parsed)
+    });
+    const out = await res.text();
+    return new Response(out, { status: res.status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+  }
+  return null;
+}
+__name(metaViaOpenRouter, "metaViaOpenRouter");
 async function handle(request, env) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/^\/api\/meta/, "") || "/";
   const forwarded = path + (url.search || "");
-  if (!env.META_API_KEY) {
+  if (!env.META_API_KEY && !env.OPENROUTER_API_KEY) {
     return json({ error: "the desk has no model credential configured" }, 503);
   }
   if (!ROUTES.some((r) => r.test(path))) {
@@ -101,6 +136,10 @@ async function handle(request, env) {
   let body;
   if (request.method === "GET") {
     if (path !== "/models") return json({ error: "method not allowed" }, 405);
+    if (!env.META_API_KEY && env.OPENROUTER_API_KEY) {
+      const bridged = await metaViaOpenRouter(request, env, path, "", headers);
+      if (bridged) return bridged;
+    }
   } else if (request.method === "POST") {
     const type = request.headers.get("content-type") ?? "";
     if (type.includes("application/json")) {
@@ -109,6 +148,10 @@ async function handle(request, env) {
       if (guarded.error) return json({ error: guarded.error }, 400);
       body = JSON.stringify(guarded.body);
       headers["content-type"] = "application/json";
+      if (!env.META_API_KEY && env.OPENROUTER_API_KEY) {
+        const bridged = await metaViaOpenRouter(request, env, path, body, headers);
+        if (bridged) return bridged;
+      }
     } else if (type.includes("multipart/form-data")) {
       const form = await request.formData();
       const settings = form.get("request");
@@ -551,7 +594,7 @@ function imagePart(dataUrl) {
   return { type: "image_url", image_url: { url: s } };
 }
 __name(imagePart, "imagePart");
-const OR_CHAIN2 = ["anthropic/claude-sonnet-5.5", "moonshotai/kimi-k3", "google/gemini-3.8-flash"];
+const OR_CHAIN2 = ["meta/muse-spark-1.3", "meta/muse-ember-1.1", "qwen/qwen3.8-omni-flash", "google/gemini-2.5-flash-lite"];
 // Free tier: the last paid fallback is not the end of the desk. These models cost
 // nothing per call, so a lapsed balance or a revoked key cannot take Ask Amanda
 // offline. They are ONLY ever given the FACTS block and told to invent nothing —
@@ -598,7 +641,10 @@ async function askOpenRouter2(env, messages, model) {
 __name(askOpenRouter2, "askOpenRouter2");
 async function askModel(env, messages) {
   const key2 = env.META_API_KEY;
-  if (!key2) throw new Error("no model key");
+  if (!key2) {
+    if (!env.OPENROUTER_API_KEY) throw new Error("no model key");
+    return askOpenRouter2(env, messages, "meta/muse-spark-1.3");
+  }
   const body = {
     model: MODEL,
     messages,
