@@ -481,23 +481,67 @@ function buildFacts(text, weightKg) {
   return lines;
 }
 __name(buildFacts, "buildFacts");
+async function transcribeOpenRouter(env, bytes, mime) {
+  var key = env.OPENROUTER_API_KEY;
+  if (!key) throw new Error("no openrouter key");
+  var b64 = "";
+  var chunk = 32768;
+  for (var i = 0; i < bytes.length; i += chunk) {
+    var sub = bytes.subarray(i, Math.min(i + chunk, bytes.length));
+    b64 += String.fromCharCode.apply(null, sub);
+  }
+  b64 = btoa(b64);
+  var fmt = /ogg/.test(mime) ? "ogg" : /mp4|m4a|aac/.test(mime) ? "m4a" : /webm/.test(mime) ? "webm" : "wav";
+  var dataUrl = "data:audio/" + fmt + ";base64," + b64;
+  var body = {
+    model: "qwen/qwen3.8-omni-flash",
+    messages: [{ role: "user", content: [
+      { type: "text", text: "Transcribe the speech in this voice note word for word. Output only the transcript." },
+      { type: "input_audio", input_audio: { data: dataUrl, format: fmt } }
+    ] }],
+    max_tokens: 600,
+    temperature: 0.1
+  };
+  var res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    method: "POST",
+    headers: { authorization: "Bearer " + key, "content-type": "application/json", "HTTP-Referer": "https://cargolinx.altovexgl.co.ke/", "X-Title": "CargoLinx desk" },
+    body: JSON.stringify(body)
+  });
+  if (!res.ok) throw new Error("transcription " + res.status);
+  var out = await res.json();
+  var text = clean(out && out.choices && out.choices[0] && out.choices[0].message ? out.choices[0].message.content : "");
+  if (!text) throw new Error("transcription empty");
+  return text;
+}
+__name(transcribeOpenRouter, "transcribeOpenRouter");
 async function transcribe(env, dataUrl) {
   const m = /^data:audio\/[a-z0-9.+-]+;base64,(.+)$/i.exec(String(dataUrl ?? ""));
   if (!m) throw new Error("audio must be a base64 data URL");
-  if (!env.META_API_KEY) throw new Error("no model key");
+  const mime = (/^data:(audio\/[a-z0-9.+-]+);/i.exec(String(dataUrl)) || [])[1] || "audio/wav";
   const bytes = Uint8Array.from(atob(m[1]), (c) => c.charCodeAt(0));
   if (bytes.length > 6 * 1024 * 1024) throw new Error("recording too long");
-  const form = new FormData();
-  form.append("request", JSON.stringify({ model: "muse-voice-transcribe-1.0", audioEncoding: "WAV", mode: "ENDPOINTING" }));
-  form.append("audio", new Blob([bytes], { type: "audio/wav" }), "note.wav");
-  const res = await fetch("https://api.meta.ai/v1/asr/transcribe", {
-    method: "POST",
-    headers: { authorization: `Bearer ${env.META_API_KEY}` },
-    body: form
-  });
-  if (!res.ok) throw new Error(`transcription ${res.status}`);
-  const out = await res.json();
-  return clean(out?.transcript ?? "");
+  let primaryErr = null;
+  if (env.META_API_KEY) {
+    try {
+      const form = new FormData();
+      form.append("request", JSON.stringify({ model: "muse-voice-transcribe-1.0", audioEncoding: "WAV", mode: "ENDPOINTING" }));
+      form.append("audio", new Blob([bytes], { type: "audio/wav" }), "note.wav");
+      const res = await fetch("https://api.meta.ai/v1/asr/transcribe", {
+        method: "POST",
+        headers: { authorization: "Bearer " + env.META_API_KEY },
+        body: form
+      });
+      if (!res.ok) throw new Error("transcription " + res.status);
+      const out = await res.json();
+      const t = clean(out && out.transcript);
+      if (t) return t;
+    } catch (e) { primaryErr = e; }
+  }
+  try {
+    const t2 = await transcribeOpenRouter(env, bytes, mime);
+    if (t2) return t2;
+  } catch (e2) { throw new Error(primaryErr ? String(primaryErr.message || primaryErr) : String(e2.message || e2)); }
+  throw new Error(primaryErr ? String(primaryErr.message || primaryErr) : "transcription failed");
 }
 __name(transcribe, "transcribe");
 function imagePart(dataUrl) {
