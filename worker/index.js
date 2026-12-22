@@ -38,7 +38,7 @@ var ALLOWED = /* @__PURE__ */ new Set([
   "muse-voice-transcribe-1.0",
   "muse-image-1.0"
 ]);
-var ROUTES = [/^\/chat\/completions$/, /^\/responses$/, /^\/models$/, /^\/asr\/transcribe$/];
+var ROUTES = [/^\/chat\/completions$/, /^\/responses$/, /^\/models$/, /^\/asr\/transcribe$/, /^\/images\/generations$/];
 var MAX_TOKENS = 2400;
 var LIMIT = { windowMs: 10 * 60 * 1e3, max: 40 };
 var hits = /* @__PURE__ */ new Map();
@@ -81,7 +81,7 @@ var OR_META = {
   "muse-spark-1.1": "meta/muse-spark-1.1",
   "muse-wonder-1.0": "meta/muse-wonder",
   "muse-voice-transcribe-1.0": "qwen/qwen3.8-omni-flash",
-  "muse-image-1.0": "google/gemini-3.1-flash-lite-image",
+  "muse-image-1.0": "google/gemini-3.1-flash-image",
   "sam-3.1": "meta/muse-ember-1.1"
 };
 async function metaViaOpenRouter(request, env, path, bodyText, headersIn) {
@@ -106,6 +106,24 @@ async function metaViaOpenRouter(request, env, path, bodyText, headersIn) {
     });
     const out = await res.text();
     return new Response(out, { status: res.status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+  }
+  if (path === "/images/generations" && typeof bodyText === "string") {
+    let parsed;
+    try { parsed = JSON.parse(bodyText); } catch { return null; }
+    const mapped = OR_META[parsed.model];
+    if (!mapped) return null;
+    const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers: { authorization: "Bearer " + key, "content-type": "application/json", "HTTP-Referer": "https://cargolinx.altovexgl.co.ke/", "X-Title": "CargoLinx desk" },
+      body: JSON.stringify({ model: mapped, messages: [{ role: "user", content: String(parsed.prompt || "") }], modalities: ["image", "text"] })
+    });
+    if (!res.ok) return new Response(await res.text(), { status: res.status, headers: { "content-type": "application/json; charset=utf-8" } });
+    const j = await res.json();
+    const url = j?.choices?.[0]?.message?.images?.[0]?.image_url?.url || "";
+    if (!url) return json({ error: "no image returned" }, 502);
+    const b64 = url.startsWith("data:") ? url.split(",", 2)[1] : null;
+    const outBody = b64 ? { created: Math.floor(Date.now() / 1000), data: [{ b64_json: b64 }], usage: j.usage } : { created: Math.floor(Date.now() / 1000), data: [{ url }], usage: j.usage };
+    return json(outBody);
   }
   return null;
 }
