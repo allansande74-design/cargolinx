@@ -136,7 +136,7 @@ async function handle(request, env) {
   let body;
   if (request.method === "GET") {
     if (path !== "/models") return json({ error: "method not allowed" }, 405);
-    if (!env.META_API_KEY && env.OPENROUTER_API_KEY) {
+    if (env.OPENROUTER_API_KEY) {
       const bridged = await metaViaOpenRouter(request, env, path, "", headers);
       if (bridged) return bridged;
     }
@@ -148,7 +148,7 @@ async function handle(request, env) {
       if (guarded.error) return json({ error: guarded.error }, 400);
       body = JSON.stringify(guarded.body);
       headers["content-type"] = "application/json";
-      if (!env.META_API_KEY && env.OPENROUTER_API_KEY) {
+      if (env.OPENROUTER_API_KEY) {
         const bridged = await metaViaOpenRouter(request, env, path, body, headers);
         if (bridged) return bridged;
       }
@@ -564,7 +564,7 @@ async function transcribe(env, dataUrl) {
   const bytes = Uint8Array.from(atob(m[1]), (c) => c.charCodeAt(0));
   if (bytes.length > 6 * 1024 * 1024) throw new Error("recording too long");
   let primaryErr = null;
-  if (env.META_API_KEY) {
+  if (env.META_API_KEY && !env.OPENROUTER_API_KEY) {
     try {
       const form = new FormData();
       form.append("request", JSON.stringify({ model: "muse-voice-transcribe-1.0", audioEncoding: "WAV", mode: "ENDPOINTING" }));
@@ -652,16 +652,25 @@ async function askModel(env, messages) {
     temperature: 0.2,
     reasoning_effort: "low"
   };
-  const res = await fetch(UPSTREAM2, {
-    method: "POST",
-    headers: { authorization: `Bearer ${key2}`, "content-type": "application/json" },
-    body: JSON.stringify(body)
-  });
-  if (!res.ok) throw new Error(`upstream ${res.status}`);
-  const out = await res.json();
-  const text = clean(out?.choices?.[0]?.message?.content ?? "");
-  if (!text) { const res2 = await fetch(UPSTREAM2, { method: "POST", headers: { authorization: `Bearer ${key2}`, "content-type": "application/json" }, body: JSON.stringify({ ...body, reasoning_effort: "minimal", max_tokens: 1500 }) }); const out2 = res2.ok ? await res2.json() : null; const t2 = clean(out2?.choices?.[0]?.message?.content || ""); if (!t2) throw new Error("empty answer"); return { text: t2, model: out2?.model || MODEL }; }
-  return { text, model: out?.model ?? MODEL };
+  try {
+    const res = await fetch(UPSTREAM2, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key2}`, "content-type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    if (!res.ok) throw new Error(`upstream ${res.status}`);
+    const out = await res.json();
+    const text = clean(out?.choices?.[0]?.message?.content ?? "");
+    if (text) return { text, model: out?.model ?? MODEL };
+    const res2 = await fetch(UPSTREAM2, { method: "POST", headers: { authorization: `Bearer ${key2}`, "content-type": "application/json" }, body: JSON.stringify({ ...body, reasoning_effort: "minimal", max_tokens: 1500 }) });
+    const out2 = res2.ok ? await res2.json() : null;
+    const t2 = clean(out2?.choices?.[0]?.message?.content || "");
+    if (t2) return { text: t2, model: out2?.model || MODEL };
+    throw new Error("empty answer");
+  } catch (e) {
+    if (!env.OPENROUTER_API_KEY) throw e;
+    return askOpenRouter2(env, messages, "meta/muse-spark-1.3");
+  }
 }
 __name(askModel, "askModel");
 async function chat(request, env) {
