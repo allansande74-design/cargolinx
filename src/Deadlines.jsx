@@ -29,17 +29,21 @@ function seed() {
   const iso = (msAhead) => new Date(now + msAhead * 86400000).toISOString();
   return [
     {
-      id: "HACK-001",
-      title: "Meta Global AI Developer Hackathon — CargoLinx submission",
-      client: "Meta",
-      deadline: "2026-11-04T09:00:00Z",
-      startedAt: iso(-9),
+      id: "HACK-002",
+      title: "Amanda × Twilio Voice AI Hackathon — Adalia dispatch hotline submission",
+      client: "Twilio",
+      deadline: "2027-01-26T04:00:00Z",
+      startedAt: iso(-3),
       milestones: [
-        { name: "Demo filmed and voiced", at: "2026-11-03T15:00:00Z", owner: "Amanda", doneAt: null, order: 0 },
-        { name: "Submission pack assembled", at: "2026-11-04T06:00:00Z", owner: "Amanda", doneAt: null, order: 1 },
-        { name: "Submitted on the portal", at: "2026-11-04T09:00:00Z", owner: "Mr. Allan", doneAt: null, order: 2 },
+        { name: "Twilio number allocated and Conversation Relay wired", at: "2027-01-05T12:00:00Z", owner: "Mr. Allan", doneAt: null, order: 0 },
+        { name: "New build stack finished and proven on a real call", at: "2027-01-18T15:00:00Z", owner: "Amanda", doneAt: null, order: 1 },
+        { name: "Demo video (under 3 min) filmed", at: "2027-01-22T15:00:00Z", owner: "Amanda", doneAt: null, order: 2 },
+        { name: "Public MIT repo + Devpost submission pack assembled", at: "2027-01-25T15:00:00Z", owner: "Amanda", doneAt: null, order: 3 },
+        { name: "Submitted on Devpost", at: "2027-01-26T04:00:00Z", owner: "Mr. Allan", doneAt: null, order: 4 },
       ],
       reports: [
+        { label: "T-21", daysBefore: 21, sentAt: null },
+        { label: "T-14", daysBefore: 14, sentAt: null },
         { label: "T-7", daysBefore: 7, sentAt: null },
         { label: "T-3", daysBefore: 3, sentAt: null },
         { label: "T-1", daysBefore: 1, sentAt: null },

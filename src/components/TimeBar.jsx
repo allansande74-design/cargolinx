@@ -1,7 +1,7 @@
 
 import React, { useState, useEffect } from 'react';
 
-const TimeBar = ({ targetDate = '2026-11-09T23:59:59Z' }) => {
+const TimeBar = ({ targetDate = '2027-01-26T04:00:00Z' }) => {
   const [time, setTime] = useState(new Date());
   const [countdown, setCountdown] = useState('');
   const [weather, setWeather] = useState({ temp: '--', cond: 'Loading...' });
