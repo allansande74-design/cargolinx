@@ -675,6 +675,39 @@ async function askOpenRouter2(env, messages, model) {
   return { text, model: out?.model ?? model };
 }
 __name(askOpenRouter2, "askOpenRouter2");
+async function askAnthropic(env, messages) {
+  const key = env.ANTHROPIC_API_KEY;
+  if (!key) throw new Error("no anthropic key");
+  const sys = messages.filter((m) => m.role === "system").map((m) => String(m.content ?? "")).join("\n\n");
+  const chat = messages.filter((m) => m.role !== "system")
+    .map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", content: String(m.content ?? "") }));
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
+    body: JSON.stringify({ model: env.ANTHROPIC_MODEL || "claude-sonnet-4-5", system: sys, messages: chat, max_tokens: 1200, temperature: 0.2 })
+  });
+  if (!res.ok) throw new Error(`anthropic ${res.status}`);
+  const out = await res.json();
+  const text = clean((out?.content || []).filter((c) => c.type === "text").map((c) => c.text).join(""));
+  if (!text) throw new Error("anthropic empty");
+  return { text, model: out?.model || "anthropic" };
+}
+__name(askAnthropic, "askAnthropic");
+async function askDeepSeek(env, messages) {
+  const key = env.DEEPSEEK_API_KEY;
+  if (!key) throw new Error("no deepseek key");
+  const res = await fetch("https://api.deepseek.com/chat/completions", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: "Bearer " + key },
+    body: JSON.stringify({ model: "deepseek-chat", messages, max_tokens: 1200, temperature: 0.2 })
+  });
+  if (!res.ok) throw new Error(`deepseek ${res.status}`);
+  const out = await res.json();
+  const text = clean(out?.choices?.[0]?.message?.content ?? "");
+  if (!text) throw new Error("deepseek empty");
+  return { text, model: out?.model || "deepseek-chat" };
+}
+__name(askDeepSeek, "askDeepSeek");
 async function askModel(env, messages) {
   const key2 = env.META_API_KEY;
   if (!key2) {
@@ -781,7 +814,18 @@ RULES: Use ONLY the figures listed in FACTS. If a figure the client asked for is
   const started = Date.now();
   let answered = null;
   let answerErr = null;
-  let tier = "free";
+  let tier = "paid";
+  /* PRIMARY REASONING ORDER (owner's directive, 23 Dec 2026): Anthropic direct,
+     then DeepSeek direct, then the OpenRouter free reasoning chain, then NVIDIA,
+     then the paid OpenRouter chain. A lane that returns no text is skipped. */
+  for (const [fn, label] of [[askAnthropic, "anthropic"], [askDeepSeek, "deepseek"]]) {
+    try {
+      const candidate = await fn(env, messages);
+      if (inventedCharge(candidate.text)) { answerErr = new Error(`${label} stated an ungrounded rate; discarded`); continue; }
+      answered = candidate; answerErr = null; break;
+    } catch (eP) { answerErr = eP; }
+  }
+  if (!answered) tier = "free";
   for (const freeModel of FREE_CHAIN) {
     try {
       const candidate = await askOpenRouter2(env, freeMessages, freeModel);
@@ -791,6 +835,7 @@ RULES: Use ONLY the figures listed in FACTS. If a figure the client asked for is
       }
       answered = candidate;
       answerErr = null;
+      tier = "free";
       break;
     } catch (e2) {
       answerErr = e2;
@@ -810,6 +855,13 @@ RULES: Use ONLY the figures listed in FACTS. If a figure the client asked for is
       } catch (e3) {
         answerErr = e3;
       }
+    }
+  }
+  if (!answered) {
+    tier = "paid";
+    for (const [fn, label] of [[askAnthropic, "anthropic"], [askDeepSeek, "deepseek"]]) {
+      try { answered = await fn(env, messages); answerErr = null; break; }
+      catch (eA) { answerErr = eA; }
     }
   }
   if (!answered) {
