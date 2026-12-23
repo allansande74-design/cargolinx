@@ -826,7 +826,7 @@ RULES: Use ONLY the figures listed in FACTS. If a figure the client asked for is
     } catch (eP) { answerErr = eP; }
   }
   if (!answered) tier = "free";
-  for (const freeModel of FREE_CHAIN) {
+  for (const freeModel of (answered ? [] : FREE_CHAIN)) {
     try {
       const candidate = await askOpenRouter2(env, freeMessages, freeModel);
       if (inventedCharge(candidate.text)) {
@@ -855,13 +855,6 @@ RULES: Use ONLY the figures listed in FACTS. If a figure the client asked for is
       } catch (e3) {
         answerErr = e3;
       }
-    }
-  }
-  if (!answered) {
-    tier = "paid";
-    for (const [fn, label] of [[askAnthropic, "anthropic"], [askDeepSeek, "deepseek"]]) {
-      try { answered = await fn(env, messages); answerErr = null; break; }
-      catch (eA) { answerErr = eA; }
     }
   }
   if (!answered) {
