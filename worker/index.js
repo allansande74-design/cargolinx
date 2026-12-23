@@ -495,9 +495,9 @@ function freightPrice(lane, weightKg = null) {
     const t = weightKg / 1000;
     if (weightKg >= 24000) { vehicle = "27T trailer"; vehiclePrice = price27T; perTonne = Math.round(price27T / 27 * 100) / 100; }
     else if (weightKg >= 6000) { vehicle = "12T truck"; vehiclePrice = price12T; perTonne = Math.round(price12T / 12 * 100) / 100; }
-    else { vehicle = "LCL per kg"; vehiclePrice = Math.round(weightKg * lclPricePerKg); perKg = Math.round(lclPricePerKg * 100) / 100; }
+    else { vehicle = "LCL per kg"; vehiclePrice = Math.round(weightKg * lclPricePerKg); perKg = Math.round(lclPricePerKg * 100) / 100; perTonne = null; }
     return { fullTrailer: price27T, mediumTruck: price12T,
-      perTonne: perTonne !== null ? perTonne : Math.round(price27T / 27 * 100) / 100,
+      perTonne,
       perKg, perCbm: RATE.perCbm, weightKg,
       vehicle, vehiclePrice, tonnes: t };
   }
@@ -521,13 +521,14 @@ function buildFacts(text, weightKg) {
     const p = freightPrice(lane, weightKg);
     lines.push(`lane ${lane.from} to ${lane.to}: ${lane.km} km, ${lane.transitHours} h driving, ${lane.borders} border crossing(s)`);
     if (p.vehicle) {
-      lines.push(`the client's load is ${weightKg} kg: the right vehicle is a ${p.vehicle}, USD ${p.vehiclePrice} for the road leg (${p.perTonne ? "USD " + p.perTonne + " per tonne" : "USD " + p.perKg + " per kg"}), excluding duty, clearing and last mile`);
-      lines.push(`do NOT quote the 27T trailer rate (USD ${p.fullTrailer}) for this load; the trailer only applies at 24 tonnes and above`);
+      if (p.perTonne) lines.push(`the client's load is ${weightKg} kg: the right vehicle is a ${p.vehicle}, USD ${p.vehiclePrice} for the road leg (USD ${p.perTonne} per tonne), excluding duty, clearing and last mile`);
+      else lines.push(`the client's load is ${weightKg} kg: this is an LCL small load, USD ${p.perKg} per kg, so the road leg is USD ${p.vehiclePrice} (${weightKg} kg x USD ${p.perKg}); exclude duty, clearing and last mile`);
+      lines.push(`do NOT quote the 27T trailer rate (USD ${p.fullTrailer}) for this load; the trailer only applies at 24 tonnes and above, and never divide the trailer rate per tonne for this load`);
     } else {
       lines.push(`indicative freight for that lane: USD ${p.fullTrailer} per 27T trailer, USD ${p.mediumTruck} per 12T truck, excluding duty, clearing and last mile`);
       lines.push("the client has not stated a weight; quote the per-tonne or per-kg small-load rate, and only quote the 27T trailer rate if the load is 24 tonnes or more");
     }
-    lines.push(`per-tonne small-load reference: USD ${p.perTonne} per tonne (27T trailer rate, only for 24T+), USD ${p.mediumTruck} per 12T truck, LCL USD ${p.perKg} per kg`);
+    if (p.perTonne) lines.push(`reference rates for this lane: USD ${p.mediumTruck} per 12T truck (6-12T), USD ${p.fullTrailer} per 27T trailer (24T+), LCL USD ${p.perKg} per kg (below 6T — never quote the trailer rate per tonne for an LCL load)`);
     lines.push("this is the road leg only; clearing, duty and warehousing are quoted separately");
   } else if (citiesIn(text).length === 1) {
     lines.push(`the client names one place (${citiesIn(text)[0]}); the other end of the journey is not stated`);
