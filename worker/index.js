@@ -81,7 +81,7 @@ var OR_META = {
   "muse-spark-1.1": "meta/muse-spark-1.1",
   "muse-wonder-1.0": "meta/muse-wonder",
   "muse-voice-transcribe-1.0": "qwen/qwen3.8-omni-flash",
-  "muse-image-1.0": "google/gemini-3.1-flash-image",
+  "muse-image-1.0": "google/gemini-3-pro-image",
   "sam-3.1": "meta/muse-ember-1.1"
 };
 async function metaViaOpenRouter(request, env, path, bodyText, headersIn) {
